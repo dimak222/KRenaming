@@ -34,7 +34,7 @@
 """
 
 title = "KRenaming"
-ver = "v26.12.0"
+ver = "v26.12.1"
 
 import argparse
 import copy
@@ -125,12 +125,58 @@ def launch_new_version(exe_path):
 pending_update = False
 new_executable = None
 _update_thread = None
+_active_folder_dialog_title = None
+
+
+def _close_native_dialog_by_title(title_text):
+    """Закрывает нативное Windows-окно диалога по заголовку (для разблокировки main())."""
+    if not title_text:
+        return
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        WM_CLOSE = 0x0010
+
+        def _enum(hwnd, _lparam):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            if buf.value == title_text:
+                user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+            return True
+
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        user32.EnumWindows(WNDENUMPROC(_enum), 0)
+    except Exception:
+        pass
 
 
 def restart_program(new_exe):
-    global pending_update, new_executable
+    global pending_update, new_executable, _active_folder_dialog_title
     pending_update = True
     new_executable = new_exe
+    # Если пользователь подтвердил обновление, закрываем окно выбора папки/модальные окна,
+    # чтобы main() смог завершиться и запустить новую версию.
+    try:
+        _close_native_dialog_by_title(_active_folder_dialog_title)
+    except Exception:
+        pass
+    try:
+        from PyQt6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is not None:
+            for w in list(app.topLevelWidgets()):
+                try:
+                    if w.isModal():
+                        w.close()
+                except Exception:
+                    pass
+    except Exception:
+        pass
 
 
 DEFAULT_EXTS = ('.m3d', '.a3d', '.cdw', '.spw', '.pdf')
@@ -493,17 +539,23 @@ def _ensure_qapp():
 
 def pick_folder(initial_dir):
     """Окно выбора папки для обработки."""
+    global _active_folder_dialog_title
     from PyQt6.QtWidgets import QFileDialog
     from PyQt6.QtCore import QSettings
     app = _ensure_qapp()
     settings = QSettings(title, title)
     last_dir = settings.value('last_folder', '', type=str) or ''
     start_dir = last_dir if last_dir and os.path.isdir(last_dir) else initial_dir
-    folder = QFileDialog.getExistingDirectory(
-        None,
-        f'{title} {ver}',
-        start_dir,
-    )
+    caption = f'{title} {ver}'
+    _active_folder_dialog_title = caption
+    try:
+        folder = QFileDialog.getExistingDirectory(
+            None,
+            caption,
+            start_dir,
+        )
+    finally:
+        _active_folder_dialog_title = None
     if folder:
         settings.setValue('last_folder', folder)
         settings.sync()
