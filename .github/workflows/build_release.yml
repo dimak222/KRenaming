@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 'v*'
+  release:
+    types: [created]
   workflow_dispatch:   # ручной запуск
     inputs:
       version:
@@ -30,6 +32,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref }}
 
       # Определяем имя проекта (из названия репозитория) и главный скрипт
       - name: Determine main script
@@ -57,7 +60,7 @@ jobs:
         id: manual_ver
         shell: bash
         run: |
-          LAST_TAG=$(git for-each-ref --sort=-creatordate --format '%(refname:strip=2)' refs/tags | grep -E '^v' | head -n 1)
+          LAST_TAG=$(git for-each-ref --sort=-creatordate --format '%(refname:strip=2)' refs/tags | grep -E '^v' | head -n 1) || true
           if [ -n "$LAST_TAG" ]; then
             echo "Найден последний тег: $LAST_TAG"
             echo "MANUAL_VERSION=$LAST_TAG" >> $GITHUB_ENV
@@ -97,6 +100,8 @@ jobs:
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") {
               "${{ env.MANUAL_VERSION }}"
+          } elseif ("${{ github.event_name }}" -eq "release") {
+              "${{ github.event.release.tag_name }}"
           } else {
               "${{ github.ref_name }}"
           }
@@ -151,12 +156,14 @@ jobs:
               exit 1
           }
 
-      # Генерация release notes (общая для push и manual)
+      # Генерация release notes (общая для push, release и manual)
       - name: Generate release notes from commits
         shell: bash
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ env.RECREATED_TAG }}"
+          elif [ "${{ github.event_name }}" = "release" ]; then
+            TAG="${{ github.event.release.tag_name }}"
           else
             TAG="${{ github.ref_name }}"
           fi
@@ -165,7 +172,7 @@ jobs:
             echo "Error: TAG is empty. Cannot generate release notes."
             exit 1
           fi
-          PREV_TAG=$(git for-each-ref --sort=-creatordate --format '%(refname:strip=2)' refs/tags | grep -E '^v' | grep -v "^$TAG$" | head -n 1)
+          PREV_TAG=$(git for-each-ref --sort=-creatordate --format '%(refname:strip=2)' refs/tags | grep -E '^v' | grep -v "^$TAG$" | head -n 1) || true
           echo "Previous tag: '$PREV_TAG'"
           if [ -z "$PREV_TAG" ]; then
             COMMITS=$(git log --format='%s' "$TAG" || echo "")
@@ -229,6 +236,18 @@ jobs:
           files: dist/${{ env.PROJECT_NAME }}.exe
           tag_name: ${{ env.RECREATED_TAG }}
           name: ${{ env.PROJECT_NAME }} ${{ env.RECREATED_TAG }}
+          body: ${{ env.RELEASE_BODY }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Релиз при создании релиза
+      - name: Upload EXE to release (release created)
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/${{ env.PROJECT_NAME }}.exe
+          tag_name: ${{ github.event.release.tag_name }}
+          name: ${{ env.PROJECT_NAME }} ${{ github.event.release.tag_name }}
           body: ${{ env.RELEASE_BODY }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
