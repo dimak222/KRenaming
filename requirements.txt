@@ -1,0 +1,6 @@
+PyQt6
+pywin32
+openpyxl
+requests
+packaging
+send2trash
